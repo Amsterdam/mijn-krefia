@@ -10,24 +10,31 @@ info:
 paths:
   /status/health:
     get:
-      description: Endpoint for checking wheter the server has started.
+      description: Endpoint for checking whether the server has started.
       responses:
         "200":
-          description: Returns "OK" when server is started
+          description: Returns application build and environment information
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthyResponse"
   /krefia/all:
-    get:
+    post:
       description: Returns a collection of items related to a BSN number
-      parameters:
-        - name: Authorization
-          in: header
-          description: Bearer token
-          required: true
-          schema:
-            type: string
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - bsn
+              properties:
+                bsn:
+                  type: string
+                  description: Approved test BSN when using the test environment
       responses:
         "200":
           description: OK
@@ -35,6 +42,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AllResponse"
+        "400":
+          description: Invalid JSON body or missing bsn field
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Missing or invalid x-api-key header
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         default:
           description: Unexpected error
           content:
@@ -42,6 +61,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: x-api-key
   schemas:
     HealthyResponse:
       type: object
@@ -51,9 +75,14 @@ components:
           enum:
             - OK
         content:
-          type: string
-          enum:
-            - OK
+          type: object
+          properties:
+            gitSha:
+              type: string
+            buildId:
+              type: string
+            otapEnv:
+              type: string
     ErrorResponse:
       type: object
       properties:
@@ -63,17 +92,13 @@ components:
             - ERROR
         message:
           type: string
-          enum:
-            - Auth error occurred
-            - Server error occurred
-            - Request error occurred
     DeepLinks:
       type: object
       properties:
         budgetbeheer:
           nullable: true
           $ref: "#/components/schemas/LinkProps"
-        schuldhulpregeling:
+        schuldhulp:
           nullable: true
           $ref: "#/components/schemas/LinkProps"
         lening:
