@@ -67,7 +67,7 @@ itsdangerous==2.2.0
     # via flask
 jinja2==3.1.6
     # via flask
-lxml==6.2.1
+lxml==5.4.0
     # via zeep
 markupsafe==3.0.4
     # via
