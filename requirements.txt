@@ -247,5 +247,5 @@ wrapt==2.5.2
     #   opentelemetry-instrumentation-urllib3
 xmltodict==1.1.1
     # via -r requirements-root.txt
-zeep==4.3.3
+zeep==5.0.0
     # via -r requirements-root.txt
