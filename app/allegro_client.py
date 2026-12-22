@@ -13,6 +13,7 @@ from zeep.xsd.elements.element import Element
 from app.config import (
     ALLEGRO_EXCLUDE_OPDRACHTGEVER,
     ALLEGRO_REQUEST_TIMEOUT,
+    ALLEGRO_WSDL_USERINFO_WORKAROUND,
     KREFIA_SSO_FIBU,
     KREFIA_SSO_KREDIETBANK,
     get_allegro_service_description,
@@ -42,6 +43,9 @@ notification_urls = {
 class AllegroTransport(Transport):
     def load(self, url):
         content = super().load(url)
+        if not ALLEGRO_WSDL_USERINFO_WORKAROUND:
+            return content
+
         try:
             root = etree.fromstring(
                 content,
@@ -81,14 +85,45 @@ class AllegroTransport(Transport):
         ):
             return content
 
-        schema.append(etree.fromstring(b"""
-            <xs:complexType xmlns:xs="http://www.w3.org/2001/XMLSchema" name="UserInfo">
-              <xs:sequence>
-                <xs:element name="SessionID" type="xs:string"/>
-                <xs:element name="UserID" type="xs:string"/>
-              </xs:sequence>
-            </xs:complexType>
-        """))
+        definitions = etree.fromstring(b"""
+            <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                       xmlns:tns="http://tempuri.org/">
+              <xs:complexType name="UserInfo">
+                <xs:sequence>
+                  <xs:element name="SessionID" type="xs:string"/>
+                  <xs:element name="UserID" type="xs:string"/>
+                  <xs:element name="Privileges" type="tns:StringArray"/>
+                  <xs:element name="Attributes" type="tns:VariantArray"/>
+                  <xs:element name="UserData" type="xs:base64Binary"/>
+                </xs:sequence>
+              </xs:complexType>
+              <xs:complexType name="StringArray">
+                <xs:sequence>
+                  <xs:element name="string" minOccurs="0" maxOccurs="unbounded" type="xs:string"/>
+                </xs:sequence>
+              </xs:complexType>
+              <xs:complexType name="VariantArray">
+                <xs:sequence>
+                  <xs:element name="anyType" minOccurs="0" maxOccurs="unbounded" type="xs:anyType"/>
+                </xs:sequence>
+              </xs:complexType>
+            </xs:schema>
+        """)
+        definition_namespaces = definitions.nsmap
+        for definition in list(definitions):
+            if not schema.xpath(
+                "./xs:complexType[@name=$name] | ./xs:simpleType[@name=$name]",
+                namespaces=namespaces,
+                name=definition.get("name"),
+            ):
+                schema.append(definition)
+                for element in definition.iter():
+                    if "type" in element.attrib:
+                        type_prefix, type_name = element.get("type").split(":")
+                        element.set(
+                            "type",
+                            etree.QName(definition_namespaces[type_prefix], type_name),
+                        )
         logging.warning("Applying temporary Allegro WSDL workaround: missing UserInfo")
         return etree.tostring(root, encoding="utf-8", xml_declaration=True)
 

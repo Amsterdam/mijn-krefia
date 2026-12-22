@@ -1,5 +1,7 @@
 import datetime
+import os
 import pprint
+import runpy
 from unittest import TestCase, mock
 from flask import Flask
 from freezegun import freeze_time
@@ -42,6 +44,7 @@ from app.fixtures.mocks import mock_client, mock_clients
 pp = pprint.PrettyPrinter(indent=4)
 
 
+@mock.patch("app.allegro_client.ALLEGRO_WSDL_USERINFO_WORKAROUND", True)
 class AllegroTransportTests(TestCase):
     wsdl = b"""<wsdl:definitions
             xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
@@ -92,6 +95,91 @@ class AllegroTransportTests(TestCase):
         self.assertEqual(parsed.aUserInfo.SessionID, "test-session")
         self.assertEqual(parsed.aUserInfo.UserID, "AnonymousLoginNA")
         self.assertEqual(parsed.aUserInfo.Naam, "Tijdelijke Login")
+
+    def test_full_inherited_response_can_be_parsed(self):
+        with mock.patch.object(Transport, "load", return_value=self.wsdl):
+            with self.assertLogs(level="WARNING"):
+                client = Client(
+                    "https://localhost/SOAP?service=LoginService",
+                    transport=AllegroTransport(),
+                )
+        response = etree.fromstring(b"""
+            <LoginResponse xmlns="http://tempuri.org/"
+                           xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+                <Result>true</Result>
+                <aUserInfo>
+                    <SessionID>test-session</SessionID>
+                    <UserID>AnonymousLoginNA</UserID>
+                    <Privileges><string>read</string><string>write</string></Privileges>
+                    <Attributes>
+                        <anyType xsi:type="xs:string">attribute</anyType>
+                        <anyType xsi:type="xs:int">42</anyType>
+                    </Attributes>
+                    <UserData>aGVsbG8=</UserData>
+                    <Naam>Tijdelijke Login</Naam>
+                </aUserInfo>
+            </LoginResponse>
+        """)
+        parsed = client.get_element("ns0:LoginResponse").parse(
+            response, client.wsdl.types
+        )
+        self.assertIs(parsed.Result, True)
+        self.assertEqual(parsed.aUserInfo.SessionID, "test-session")
+        self.assertEqual(parsed.aUserInfo.UserID, "AnonymousLoginNA")
+        self.assertEqual(parsed.aUserInfo.Privileges.string, ["read", "write"])
+        self.assertEqual(parsed.aUserInfo.Attributes.anyType, ["attribute", 42])
+        self.assertEqual(parsed.aUserInfo.UserData, b"hello")
+        self.assertEqual(parsed.aUserInfo.Naam, "Tijdelijke Login")
+
+    @mock.patch("app.allegro_client.allegro_client", {})
+    def test_disabled_workaround_leaves_missing_type_error_visible(self):
+        with mock.patch("app.allegro_client.ALLEGRO_WSDL_USERINFO_WORKAROUND", False):
+            with mock.patch.object(Transport, "load", return_value=self.wsdl):
+                with self.assertNoLogs(level="WARNING"):
+                    self.assertEqual(
+                        AllegroTransport().load("https://localhost/SOAP"), self.wsdl
+                    )
+                with self.assertLogs(level="ERROR") as logs:
+                    self.assertIsNone(get_client("LoginService"))
+        self.assertIn("UserInfo", logs.output[0])
+        self.assertIn("Failed to establish a connection", logs.output[0])
+
+    def test_existing_array_definitions_are_preserved(self):
+        content = self.wsdl.replace(
+            b'<xs:complexType name="AWUserInfo">',
+            b'<xs:complexType name="StringArray"><xs:sequence>'
+            b'<xs:element name="existingString" type="xs:string"/>'
+            b'</xs:sequence></xs:complexType>'
+            b'<xs:complexType name="VariantArray"><xs:sequence>'
+            b'<xs:element name="existingVariant" type="xs:anyType"/>'
+            b'</xs:sequence></xs:complexType>'
+            b'<xs:complexType name="AWUserInfo">',
+        )
+        with mock.patch.object(Transport, "load", return_value=content):
+            with self.assertLogs(level="WARNING"):
+                client = Client("https://localhost/SOAP", transport=AllegroTransport())
+        string_array = client.get_type("ns0:StringArray")(existingString="preserved")
+        variant_array = client.get_type("ns0:VariantArray")(existingVariant=42)
+        self.assertEqual(string_array.existingString, "preserved")
+        self.assertEqual(variant_array.existingVariant, 42)
+
+    def test_different_namespace_prefixes_are_supported(self):
+        content = self.wsdl.replace(b"xs:", b"xsd:").replace(
+            b"xmlns:xs=", b"xmlns:xsd="
+        ).replace(b"tns:", b"allegro:").replace(b"xmlns:tns=", b"xmlns:allegro=")
+        with mock.patch.object(Transport, "load", return_value=content):
+            with self.assertLogs(level="WARNING"):
+                client = Client("https://localhost/SOAP", transport=AllegroTransport())
+        user_info = client.get_type("ns0:UserInfo")(
+            SessionID="test-session",
+            UserID="test-user",
+            Privileges={"string": ["read"]},
+            Attributes={"anyType": [42]},
+            UserData=b"hello",
+        )
+        self.assertEqual(user_info.Privileges.string, ["read"])
+        self.assertEqual(user_info.Attributes.anyType, [42])
 
     def test_existing_userinfo_is_unchanged(self):
         content = self.wsdl.replace(
