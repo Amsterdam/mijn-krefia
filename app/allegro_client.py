@@ -3,6 +3,7 @@ from datetime import date
 from typing import Any
 
 from flask import g
+from lxml import etree
 from requests import ConnectionError
 from zeep import Client
 from zeep.settings import Settings
@@ -12,6 +13,7 @@ from zeep.xsd.elements.element import Element
 from app.config import (
     ALLEGRO_EXCLUDE_OPDRACHTGEVER,
     ALLEGRO_REQUEST_TIMEOUT,
+    ALLEGRO_WSDL_USERINFO_WORKAROUND,
     KREFIA_SSO_FIBU,
     KREFIA_SSO_KREDIETBANK,
     get_allegro_service_description,
@@ -38,12 +40,100 @@ notification_urls = {
 }
 
 
+class AllegroTransport(Transport):
+    def load(self, url):
+        content = super().load(url)
+        if not ALLEGRO_WSDL_USERINFO_WORKAROUND:
+            return content
+
+        try:
+            root = etree.fromstring(
+                content,
+                parser=etree.XMLParser(resolve_entities=False, no_network=True),
+            )
+        except etree.XMLSyntaxError:
+            return content
+
+        namespaces = {
+            "xs": "http://www.w3.org/2001/XMLSchema",
+            "wsdl": "http://schemas.xmlsoap.org/wsdl/",
+        }
+        if root.xpath(
+            "//xs:include | //xs:import | //wsdl:import", namespaces=namespaces
+        ):
+            return content
+        schemas = root.xpath(
+            "//xs:schema[@targetNamespace='http://tempuri.org/']",
+            namespaces=namespaces,
+        )
+        if len(schemas) != 1:
+            return content
+        schema = schemas[0]
+        if schema.xpath("./xs:complexType[@name='UserInfo']", namespaces=namespaces):
+            return content
+        extensions = schema.xpath(
+            "./xs:complexType[@name='AWUserInfo']/xs:complexContent/xs:extension",
+            namespaces=namespaces,
+        )
+        if len(extensions) != 1:
+            return content
+        extension = extensions[0]
+        prefix, _, type_name = extension.get("base", "").rpartition(":")
+        if (
+            type_name != "UserInfo"
+            or extension.nsmap.get(prefix or None) != "http://tempuri.org/"
+        ):
+            return content
+
+        definitions = etree.fromstring(b"""
+            <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+                       xmlns:tns="http://tempuri.org/">
+              <xs:complexType name="UserInfo">
+                <xs:sequence>
+                  <xs:element name="SessionID" type="xs:string"/>
+                  <xs:element name="UserID" type="xs:string"/>
+                  <xs:element name="Privileges" type="tns:StringArray"/>
+                  <xs:element name="Attributes" type="tns:VariantArray"/>
+                  <xs:element name="UserData" type="xs:base64Binary"/>
+                </xs:sequence>
+              </xs:complexType>
+              <xs:complexType name="StringArray">
+                <xs:sequence>
+                  <xs:element name="string" minOccurs="0" maxOccurs="unbounded" type="xs:string"/>
+                </xs:sequence>
+              </xs:complexType>
+              <xs:complexType name="VariantArray">
+                <xs:sequence>
+                  <xs:element name="anyType" minOccurs="0" maxOccurs="unbounded" type="xs:anyType"/>
+                </xs:sequence>
+              </xs:complexType>
+            </xs:schema>
+        """)
+        definition_namespaces = definitions.nsmap
+        for definition in list(definitions):
+            if not schema.xpath(
+                "./xs:complexType[@name=$name] | ./xs:simpleType[@name=$name]",
+                namespaces=namespaces,
+                name=definition.get("name"),
+            ):
+                schema.append(definition)
+                for element in definition.iter():
+                    if "type" in element.attrib:
+                        type_prefix, type_name = element.get("type").split(":")
+                        element.set(
+                            "type",
+                            etree.QName(definition_namespaces[type_prefix], type_name),
+                        )
+        logging.warning("Applying temporary Allegro WSDL workaround: missing UserInfo")
+        return etree.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
 def get_client(service_name: str):
     if service_name not in allegro_client:
         logging.info(f"Establishing a connection with Allegro service {service_name}")
 
         try:
-            transport = Transport(timeout=ALLEGRO_REQUEST_TIMEOUT)
+            transport = AllegroTransport(timeout=ALLEGRO_REQUEST_TIMEOUT)
             client = Client(
                 wsdl=get_allegro_service_description(service_name),
                 transport=transport,

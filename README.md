@@ -32,6 +32,12 @@ sh scripts/run-dev.sh
 - Er is geen uitgebreide lokale set-up waarbij ontwikkeld kan worden op basis van een "draaiende" api. Dit zou gemaakt / geïmplementeerd moeten worden.
 - Alle tests worden dichtbij de geteste functionaliteit opgeslagen. B.v `some_service.py` en wordt getest in `test_some_service.py`.
 
+### Tijdelijke Allegro WSDL-workaround
+- Schakel de workaround in met `ALLEGRO_WSDL_USERINFO_WORKAROUND=true` (standaard: `false`).
+- Deze workaround is toegevoegd vanwege een onvolledig Allegro-WSDL dat in de test- en acceptatieomgeving inloggen verhindert.
+- De workaround vult alleen een ontbrekend `UserInfo`-basistype aan als `AWUserInfo` ernaar verwijst in het verwachte schema zonder imports/includes. Bestaande definities blijven ongewijzigd.
+- Elke toegepaste reparatie logt `Applying temporary Allegro WSDL workaround: missing UserInfo`. Zorg dat warnings worden verzameld (`LOG_LEVEL=WARNING` of lager); de standaard `ERROR` onderdrukt ze.
+
 ### CI/CD
 - De applicatie wordt verpakt in een Docker container.
 - Bouwen en deployen van de applicatie gebeurt in Github en Azure DevOps.
