@@ -6,7 +6,7 @@
 #
 asgiref==3.14.0
     # via opentelemetry-instrumentation-asgi
-attrs==26.1.0
+attrs==26.2.0
     # via zeep
 azure-core==1.41.0
     # via
@@ -39,7 +39,7 @@ click==8.5.1
     # via
     #   black
     #   flask
-coverage==7.18.0
+coverage==7.18.1
     # via -r requirements-root.txt
 cryptography==51.0.1
     # via
@@ -196,9 +196,9 @@ psutil==7.2.2
     # via azure-monitor-opentelemetry-exporter
 pycodestyle==2.15.0
     # via flake8
-pycparser==3.12
+pycparser==3.13
     # via cffi
-pycryptodome==4.8.0
+pycryptodome==4.8.1
     # via -r requirements-root.txt
 pyflakes==4.1.0
     # via flake8
@@ -247,5 +247,5 @@ wrapt==2.5.2
     #   opentelemetry-instrumentation-urllib3
 xmltodict==1.1.1
     # via -r requirements-root.txt
-zeep==5.0.0
+zeep==5.0.1
     # via -r requirements-root.txt
